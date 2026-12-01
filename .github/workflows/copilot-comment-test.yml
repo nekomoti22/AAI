@@ -1,0 +1,57 @@
+name: copilot-comment-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "コメントする PR 番号(数字のみ)"
+        required: true
+        type: string
+      instruction:
+        description: "Copilot への依頼内容"
+        required: true
+        type: string
+        default: "README.md の末尾に、次の1行をそのまま追加してください: copilot-assign-test T7"
+
+permissions:
+  contents: read
+
+jobs:
+  comment:
+    if: github.actor == 'nekomoti22'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Post @copilot comment with PAT
+        env:
+          GH_TOKEN: ${{ secrets.COPILOT_PAT }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          INSTRUCTION: ${{ inputs.instruction }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::COPILOT_PAT が空です(Secret の名前・登録を確認)"
+            exit 1
+          fi
+
+          TOKEN_USER=$(gh api user --jq .login)
+          echo "token user: ${TOKEN_USER}"
+          echo "pr=${PR_NUMBER}"
+
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::pr_number must be digits"; exit 1; }
+
+          STATE=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq .state)
+          if [ "$STATE" != "open" ]; then
+            echo "::error::PR #${PR_NUMBER} is ${STATE} (open の PR のみ対象)"
+            exit 1
+          fi
+
+          jq -n --arg ins "$INSTRUCTION" \
+            '{body: ("@copilot " + $ins + "\n\n<!-- ai-fix-request:1 -->")}' \
+          | gh api -X POST "repos/${REPO}/issues/${PR_NUMBER}/comments" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              --input - \
+          | jq '{id, html_url, author: .user.login}'
